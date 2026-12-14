@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cover Suaraku</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<style>
+:root{--bg:#e9efff;--card:#fff;--ink:#17204a;--hi:#ff4f6d;--line:#b9c5ee;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10163a;--card:#1b2355;--ink:#eef1ff;--line:#3b4788;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:24px 16px}
+h1{font-size:2.4rem;line-height:1;margin:0 0 20px}
+section{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+h2{font-size:1.05rem;margin:0 0 10px}
+input,select,button,a.dl{font:inherit;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);margin-top:8px}
+button,a.dl{background:var(--hi);border-color:var(--hi);color:#17204a;font-weight:700;cursor:pointer;display:block;text-align:center;text-decoration:none}
+button:disabled{opacity:.45;cursor:default}
+meter{width:100%;height:14px;margin-top:8px}
+canvas{width:100%;border-radius:10px;margin-top:8px;background:#000}
+</style>
+</head>
+<body>
+<main>
+<h1>Cover lagu pakai suaramu</h1>
+
+<section><h2>1. Judul lagu</h2>
+<input id="judul" placeholder="Contoh: Lagu Favoritku"></section>
+
+<section><h2>2. Masukkan MP4 lagu</h2>
+<input id="file" type="file" accept="video/mp4"></section>
+
+<section><h2>3. Tes suara 10 detik</h2>
+Ucapkan berulang: <b>“Halo… Tes… Halo… Tes”</b>
+<button id="rec">Rekam 10 detik</button>
+<meter id="vu" min="0" max="0.3" value="0"></meter>
+<div id="hasilTes"></div></section>
+
+<section><h2>4. Buat cover</h2>
+<input id="pemisah" value="abidlabs/music-separation" aria-label="Space pemisah vokal">
+<input id="space" value="Plachta/Seed-VC" aria-label="Nama Hugging Face Space">
+<input id="token" type="password" placeholder="Token Hugging Face (opsional, hf_...)">
+<p>Lagu dan rekaman suaramu dikirim ke Space di Hugging Face untuk diproses.</p>
+<label>Geser nada (-12 sampai 12)<input id="nada" type="number" min="-12" max="12" value="0"></label>
+<button id="buat">Buat cover</button>
+<div id="status" role="status"></div>
+<canvas id="cv" width="720" height="1280" hidden></canvas>
+<div id="out"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let ac, sampel=null, busy=false;
+const audio=()=>{ac=ac||new AudioContext();ac.resume();return ac};
+const say=t=>$('status').textContent=t;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function mic(){
+  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true}});
+}
+function recorder(stream,type){
+  const r=new MediaRecorder(stream,type?{mimeType:type}:{}),c=[];
+  r.ondataavailable=e=>c.push(e.data);
+  const done=new Promise(ok=>r.onstop=()=>ok(new Blob(c,{type:r.mimeType})));
+  r.start();
+  return {r,done};
+}
+$('rec').onclick=async()=>{
+  const ctx=audio();$('rec').disabled=true;
+  try{
+    const s=await mic(),an=ctx.createAnalyser(),buf=new Float32Array(an.fftSize);
+    ctx.createMediaStreamSource(s).connect(an);
+    const rec=recorder(s);
+    for(let t=100;t>0;t--){
+      an.getFloatTimeDomainData(buf);
+      $('vu').value=Math.sqrt(buf.reduce((a,x)=>a+x*x,0)/buf.length);
+      $('rec').textContent=`Merekam… ${Math.ceil(t/10)} detik`;
+      await sleep(100);
+    }
+    rec.r.stop();s.getTracks().forEach(t=>t.stop());
+    const b=await ctx.decodeAudioData(await (await rec.done).arrayBuffer());
+    const keras=b.getChannelData(0).some(x=>Math.abs(x)>0.05);
+    sampel=keras?toWav(b):null;
+    $('hasilTes').textContent=sampel?'Tes berhasil, sampel suaramu tersimpan.':'Suara terlalu pelan. Rekam lagi lebih dekat ke mikrofon.';
+  }catch(e){$('hasilTes').textContent='Mikrofon gagal dipakai. Izinkan akses mikrofon di browser.'}
+  $('rec').disabled=false;$('rec').textContent='Rekam ulang';
+};
+
+function play(buf,dest){const x=audio().createBufferSource();x.buffer=buf;x.connect(dest);x.start();return x}
+
+function toWav(buf){
+  const n=buf.numberOfChannels,len=buf.length*n*2,v=new DataView(new ArrayBuffer(44+len));
+  const str=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  str(0,'RIFF');v.setUint32(4,36+len,true);str(8,'WAVEfmt ');
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,n,true);
+  v.setUint32(24,buf.sampleRate,true);v.setUint32(28,buf.sampleRate*n*2,true);
+  v.setUint16(32,n*2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len,true);
+  for(let c=0;c<n;c++)buf.getChannelData(c).forEach((x,i)=>v.setInt16(44+(i*n+c)*2,Math.max(-1,Math.min(1,x))*32767,true));
+  return new Blob([v],{type:'audio/wav'});
+}
+
+async function sambung(id){
+  const lib=await import('https://cdn.jsdelivr.net/npm/@gradio/client@1.10.0/dist/index.min.js');
+  const token=$('token').value.trim();
+  const app=await lib.Client.connect($(id).value.trim(),token?{hf_token:token}:{});
+  return {app,handle_file:lib.handle_file};
+}
+
+async function pisah(song){
+  const {app,handle_file}=await sambung('pemisah');
+  const res=await app.predict('/predict',[handle_file(toWav(song))]);
+  if(!res.data[0]?.url||!res.data[1]?.url)throw new Error('Pemisah vokal tidak mengembalikan dua audio');
+  const [vokal,musik]=await Promise.all(res.data.slice(0,2).map(x=>fetch(x.url).then(r=>r.blob())));
+  return {vokal,musik};
+}
+
+async function konversi(vokal){
+  const {app,handle_file}=await sambung('space');
+  const api=await app.view_api();
+  const nama=p=>`${p.label} ${p.parameter_name}`.toLowerCase();
+  const found=Object.entries(api.named_endpoints).find(([,e])=>e.parameters.some(p=>nama(p).includes('f0')));
+  if(!found)throw new Error('Space ini tidak punya mode nyanyi (F0)');
+  const data=found[1].parameters.map(p=>{
+    const n=nama(p);
+    if(/source/.test(n))return handle_file(vokal);
+    if(/reference|target/.test(n))return handle_file(sampel);
+    if(/auto/.test(n))return false;
+    if(/f0/.test(n))return true;
+    if(/diffusion/.test(n))return 30;
+    if(/length/.test(n))return 1;
+    if(/cfg/.test(n))return 0.7;
+    if(/pitch|semi/.test(n))return Number($('nada').value);
+    return p.parameter_default;
+  });
+  const res=await app.predict(found[0],data);
+  const out=[...res.data].reverse().find(x=>x&&x.url);
+  if(!out)throw new Error('Space tidak mengembalikan audio');
+  const r=await fetch(out.url);
+  return ac.decodeAudioData(await r.arrayBuffer());
+}
+
+function gabung(v,m){
+  const len=Math.max(v.length,m.length),out=ac.createBuffer(2,len,ac.sampleRate);
+  for(let c=0;c<2;c++){
+    const o=out.getChannelData(c),a=v.getChannelData(Math.min(c,v.numberOfChannels-1)),b=m.getChannelData(Math.min(c,m.numberOfChannels-1));
+    for(let i=0;i<len;i++)o[i]=Math.max(-1,Math.min(1,(a[i]||0)+(b[i]||0)*0.8));
+  }
+  return out;
+}
+
+function toMp3(buf){
+  const enc=new lamejs.Mp3Encoder(2,buf.sampleRate,192),parts=[];
+  const to16=a=>Int16Array.from(a,v=>Math.max(-1,Math.min(1,v))*32767);
+  const l=to16(buf.getChannelData(0)),r=to16(buf.getChannelData(1));
+  for(let i=0;i<l.length;i+=1152)parts.push(enc.encodeBuffer(l.subarray(i,i+1152),r.subarray(i,i+1152)));
+  parts.push(enc.flush());
+  return new Blob(parts,{type:'audio/mpeg'});
+}
+
+async function toVideo(buf,file,title){
+  const cv=$('cv'),g=cv.getContext('2d'),v=document.createElement('video');
+  v.src=URL.createObjectURL(file);v.muted=true;v.playsInline=true;
+  await new Promise(ok=>{v.onloadeddata=ok;v.onerror=ok});
+  cv.width=v.videoWidth||720;cv.height=v.videoHeight||1280;cv.hidden=false;
+  const draw=()=>{
+    g.fillStyle='#17204a';g.fillRect(0,0,cv.width,cv.height);
+    if(v.videoWidth)g.drawImage(v,0,0,cv.width,cv.height);
+    g.textAlign='center';g.font=`bold ${cv.width/18}px sans-serif`;
+    g.lineWidth=6;g.strokeStyle='#000';g.fillStyle='#fff';
+    g.strokeText(title,cv.width/2,cv.height*0.9,cv.width*0.9);
+    g.fillText(title,cv.width/2,cv.height*0.9,cv.width*0.9);
+  };
+  draw();
+  const dest=ac.createMediaStreamDestination(),stream=cv.captureStream(30);
+  stream.addTrack(dest.stream.getAudioTracks()[0]);
+  const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  const rec=recorder(stream,type);
+  v.play().catch(()=>{});
+  const timer=setInterval(draw,33),src=play(buf,dest);
+  await new Promise(ok=>src.onended=ok);
+  clearInterval(timer);v.pause();rec.r.stop();
+  return rec.done;
+}
+
+$('buat').onclick=async()=>{
+  if(busy)return;
+  const title=$('judul').value.trim(),file=$('file').files[0];
+  if(!title||!file)return say('Isi judul dan pilih file MP4 dulu.');
+  if(!sampel)return say('Lakukan tes suara dulu (langkah 3).');
+  audio();busy=true;$('buat').disabled=true;$('out').innerHTML='';
+  try{
+    say('Membaca lagu…');
+    const song=await ac.decodeAudioData(await file.arrayBuffer());
+    say('Memisahkan vokal dan musik. Bisa beberapa menit…');
+    const {vokal,musik}=await pisah(song);
+    say('AI sedang mengubah vokal ke suaramu…');
+    const hasil=await konversi(vokal);
+    const mix=gabung(hasil,await ac.decodeAudioData(await musik.arrayBuffer()));
+    say('Membuat MP3…');await sleep(50);
+    const mp3=toMp3(mix);
+    say('Membuat video. Lamanya sama dengan durasi lagu, tetap buka halaman ini.');
+    const vid=await toVideo(mix,file,title);
+    const nama=title.replace(/[\\/:*?"<>|]/g,'')+' (cover)';
+    for(const [blob,ext] of [[mp3,'mp3'],[vid,vid.type.includes('mp4')?'mp4':'webm']]){
+      const a=document.createElement('a');
+      a.className='dl';a.href=URL.createObjectURL(blob);a.download=`${nama}.${ext}`;
+      a.textContent=`Download ${ext.toUpperCase()}`;
+      $('out').append(a);a.click();await sleep(800);
+    }
+    say('Selesai. Kalau download tidak mulai otomatis, tekan tombolnya.');
+  }catch(e){say('Gagal: '+e.message+'. Cek Space, token, atau kuota GPU.')}
+  busy=false;$('buat').disabled=false;
+};
+</script>
+</body>
+</html>
