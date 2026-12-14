@@ -49,7 +49,7 @@ Ucapkan berulang: <b>“Halo… Tes… Halo… Tes”</b>
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let ac, sampel=null, busy=false;
+let ac, sampel=null, busy=false, langkah='';
 const audio=()=>{ac=ac||new AudioContext();ac.resume();return ac};
 const say=t=>$('status').textContent=t;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -99,15 +99,21 @@ function toWav(buf){
 }
 
 async function sambung(id){
+  langkah='memuat library Gradio';
   const lib=await import('https://cdn.jsdelivr.net/npm/@gradio/client@1.10.0/dist/index.min.js');
   const token=$('token').value.trim();
+  langkah='menghubungi Space '+$(id).value.trim();
   const app=await lib.Client.connect($(id).value.trim(),token?{hf_token:token}:{});
   return {app,handle_file:lib.handle_file};
 }
 
 async function pisah(song){
   const {app,handle_file}=await sambung('pemisah');
-  const res=await app.predict('/predict',[handle_file(toWav(song))]);
+  const info=await app.view_api();
+  const ep=Object.keys(info.named_endpoints)[0]||'/predict';
+  langkah='mengirim lagu ke pemisah vokal';
+  const res=await app.predict(ep,[handle_file(toWav(song))]);
+  langkah='mengunduh hasil pemisahan';
   if(!res.data[0]?.url||!res.data[1]?.url)throw new Error('Pemisah vokal tidak mengembalikan dua audio');
   const [vokal,musik]=await Promise.all(res.data.slice(0,2).map(x=>fetch(x.url).then(r=>r.blob())));
   return {vokal,musik};
@@ -131,7 +137,9 @@ async function konversi(vokal){
     if(/pitch|semi/.test(n))return Number($('nada').value);
     return p.parameter_default;
   });
+  langkah='mengubah suara di Seed-VC';
   const res=await app.predict(found[0],data);
+  langkah='mengunduh hasil suara';
   const out=[...res.data].reverse().find(x=>x&&x.url);
   if(!out)throw new Error('Space tidak mengembalikan audio');
   const r=await fetch(out.url);
@@ -195,9 +203,9 @@ $('buat').onclick=async()=>{
     say('AI sedang mengubah vokal ke suaramu…');
     const hasil=await konversi(vokal);
     const mix=gabung(hasil,await ac.decodeAudioData(await musik.arrayBuffer()));
-    say('Membuat MP3…');await sleep(50);
+    langkah='membuat MP3';say('Membuat MP3…');await sleep(50);
     const mp3=toMp3(mix);
-    say('Membuat video. Lamanya sama dengan durasi lagu, tetap buka halaman ini.');
+    langkah='membuat video';say('Membuat video. Lamanya sama dengan durasi lagu, tetap buka halaman ini.');
     const vid=await toVideo(mix,file,title);
     const nama=title.replace(/[\\/:*?"<>|]/g,'')+' (cover)';
     for(const [blob,ext] of [[mp3,'mp3'],[vid,vid.type.includes('mp4')?'mp4':'webm']]){
@@ -207,7 +215,8 @@ $('buat').onclick=async()=>{
       $('out').append(a);a.click();await sleep(800);
     }
     say('Selesai. Kalau download tidak mulai otomatis, tekan tombolnya.');
-  }catch(e){say('Gagal: '+e.message+'. Cek Space, token, atau kuota GPU.')}
+  }catch(e){say(`Gagal saat ${langkah||'membaca file'}: ${e.message||JSON.stringify(e)}`);
+  }
   busy=false;$('buat').disabled=false;
 };
 </script>
