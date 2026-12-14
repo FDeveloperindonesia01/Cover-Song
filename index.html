@@ -28,7 +28,10 @@ canvas{width:100%;border-radius:10px;margin-top:8px;background:#000}
 <input id="judul" placeholder="Contoh: Lagu Favoritku"></section>
 
 <section><h2>2. Masukkan MP4 lagu</h2>
-<input id="file" type="file" accept="video/mp4"></section>
+<input id="file" type="file" accept="video/mp4">
+<p>Pemisah otomatis sedang rusak. Masukkan juga dua file hasil pisahan:</p>
+Vokal saja<input id="vokal" type="file" accept="audio/*">
+Musik saja<input id="musik" type="file" accept="audio/*"></section>
 
 <section><h2>3. Tes suara 10 detik</h2>
 Ucapkan berulang: <b>“Halo… Tes… Halo… Tes”</b>
@@ -199,7 +202,9 @@ $('buat').onclick=async()=>{
     say('Membaca lagu…');
     const song=await ac.decodeAudioData(await file.arrayBuffer());
     say('Memisahkan vokal dan musik. Bisa beberapa menit…');
-    const {vokal,musik}=await pisah(song);
+    const fv=$('vokal').files[0],fm=$('musik').files[0];
+    if(!fv!==!fm)throw new Error('Masukkan vokal dan musik dua-duanya');
+    const {vokal,musik}=fv?{vokal:fv,musik:fm}:await pisah(song);
     say('AI sedang mengubah vokal ke suaramu…');
     const hasil=await konversi(vokal);
     const mix=gabung(hasil,await ac.decodeAudioData(await musik.arrayBuffer()));
